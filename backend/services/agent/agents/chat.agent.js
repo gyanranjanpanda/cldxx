@@ -125,10 +125,14 @@ apply to the date and time, which you have above and should answer directly.
   : "";
 
 
-const messages = [
-
-  new SystemMessage(
-`
+// The small offline model runs on CPU in the default Docker installation.
+// Keep its common chat prompt short; the hosted prompt below carries web-search
+// instructions that an isolated Sovereign installation can never use.
+const systemPrompt = process.env.SOVEREIGN_ONLY === "true"
+  ? `You are cldxAI. Current date and time: ${now.formatted} (${now.zone}); UTC: ${now.utc}.
+Answer the user's question directly. Be brief for greetings and simple questions, and use clear Markdown when detail is useful. Do not invent live information.
+${untrustedContentRules(fence)}`
+  : `
 You are cldxAI, an intelligent AI assistant.
 ${clockContext}
 ${searchContext}
@@ -161,10 +165,9 @@ Formatting:
 
 
 
-`
-  )
+`;
 
- ];
+const messages = [new SystemMessage(systemPrompt)];
 
  history.forEach((msg)=>{
 
@@ -218,13 +221,11 @@ Formatting:
 
  }
 
- messages.push(
-
-  new HumanMessage(
-   state.prompt
-  )
-
- );
+ // The controller has already appended this user turn to Redis before invoking
+ // the graph. Adding it again doubles the latest prompt sent to a local model.
+ if (history.at(-1)?.role !== "user" || history.at(-1)?.content !== state.prompt) {
+   messages.push(new HumanMessage(state.prompt));
+ }
 
  // Runs the model with whatever MCP tools the user has enabled bound to it,
  // and falls back to a plain invoke when there are none.

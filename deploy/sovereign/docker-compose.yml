@@ -11,6 +11,11 @@ networks:
   internal:
     # Models, state and application services have no route out.
     internal: true
+    # Fixed addresses keep service-to-service traffic working if Docker Desktop's
+    # DNS proxy loses its upstream when the laptop's Wi-Fi is switched off.
+    ipam:
+      config:
+        - subnet: 172.29.250.0/24
 
   ingress:
     # The web proxy also needs a normal bridge for its loopback-published port
@@ -31,12 +36,16 @@ services:
   # SGLang and only SOVEREIGN_BASE_URL changes.
   ollama:
     image: "${OLLAMA_IMAGE:-ollama/ollama:latest}"
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.5
     restart: unless-stopped
     environment:
       # Keep laptop installs from loading several large models at once.
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_NUM_PARALLEL: "1"
+      # Avoid reloading the model between short conversations during a demo.
+      OLLAMA_KEEP_ALIVE: "30m"
     volumes:
       - ollama-models:/root/.ollama
     # Uncomment on a GPU host. Without it Ollama runs on CPU, which is fine for
@@ -52,14 +61,18 @@ services:
   # ── State. All of it internal-only ────────────────────────────────────────
   mongo:
     image: "${MONGO_IMAGE:-mongo:7}"
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.2
     restart: unless-stopped
     volumes:
       - mongo-data:/data/db
 
   redis:
     image: "${REDIS_IMAGE:-redis:7-alpine}"
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.3
     restart: unless-stopped
     command: ["redis-server", "--save", "60", "1"]
     volumes:
@@ -67,7 +80,9 @@ services:
 
   qdrant:
     image: "${QDRANT_IMAGE:-qdrant/qdrant:latest}"
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.4
     restart: unless-stopped
     volumes:
       - qdrant-data:/qdrant/storage
@@ -78,17 +93,19 @@ services:
     build:
       context: ../../backend
       dockerfile: ../deploy/sovereign/Dockerfile.app
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.6
     restart: unless-stopped
     depends_on: [mongo, redis, agent]
     environment:
       PORT: "8000"
-      MONGODB_URL: "mongodb://mongo:27017/cldx"
-      REDIS_URL: "redis://redis:6379"
-      AGENT_SERVICE: "http://agent:8003"
+      MONGODB_URL: "mongodb://172.29.250.2:27017/cldx"
+      REDIS_URL: "redis://172.29.250.3:6379"
+      AGENT_SERVICE: "http://172.29.250.7:8003"
       FRONTEND_URL: "${FRONTEND_URL:-http://127.0.0.1:8080}"
       INTERNAL_API_KEY: "${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}"
-      SOVEREIGN_MONGODB_URL: "mongodb://mongo:27017/cldx_sovereign"
+      SOVEREIGN_MONGODB_URL: "mongodb://172.29.250.2:27017/cldx_sovereign"
       LOCAL_AUTH_ENABLED: "true"
       SOVEREIGN_ONLY: "true"
       MCP_ALLOW_STDIO: "${MCP_ALLOW_STDIO:-true}"
@@ -102,7 +119,9 @@ services:
     build:
       context: ../../backend
       dockerfile: ../deploy/sovereign/Dockerfile.agent
-    networks: [internal]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.7
     restart: unless-stopped
     depends_on: [mongo, redis, qdrant, ollama]
     volumes:
@@ -110,20 +129,20 @@ services:
       - artifacts:/app/services/agent/artifacts
     environment:
       PORT: "8003"
-      MONGODB_URL: "mongodb://mongo:27017/cldx"
-      REDIS_URL: "redis://redis:6379"
-      INTERNAL_API_URL: "http://app:8000/internal"
+      MONGODB_URL: "mongodb://172.29.250.2:27017/cldx"
+      REDIS_URL: "redis://172.29.250.3:6379"
+      INTERNAL_API_URL: "http://172.29.250.6:8000/internal"
       INTERNAL_API_KEY: "${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}"
 
       # Sovereign Mode. One base URL serves chat, coding, vision and embeddings.
       SOVEREIGN_ONLY: "true"
-      SOVEREIGN_BASE_URL: "http://ollama:11434/v1"
+      SOVEREIGN_BASE_URL: "http://172.29.250.5:11434/v1"
       SOVEREIGN_API_KEY: "not-needed"
       SOVEREIGN_MODEL: "${SOVEREIGN_MODEL:-qwen2.5:1.5b}"
       SOVEREIGN_CODING_MODEL: "${SOVEREIGN_CODING_MODEL:-}"
       SOVEREIGN_VISION_MODEL: "${SOVEREIGN_VISION_MODEL:-}"
       SOVEREIGN_EMBEDDING_MODEL: "${SOVEREIGN_EMBEDDING_MODEL:-nomic-embed-text}"
-      SOVEREIGN_QDRANT_URL: "http://qdrant:6333"
+      SOVEREIGN_QDRANT_URL: "http://172.29.250.4:6333"
       SOVEREIGN_ARTIFACT_DIR: "/app/services/agent/artifacts"
       SOVEREIGN_IMPORT_ENABLED: "true"
       # Same local database as the app's SOVEREIGN_MONGODB_URL.
@@ -145,7 +164,10 @@ services:
         VITE_SOVEREIGN_AVAILABLE: "true"
         VITE_SOVEREIGN_VISION_MODEL: "${SOVEREIGN_VISION_MODEL:-}"
         VITE_BILLING_ENABLED: "false"
-    networks: [internal, ingress]
+    networks:
+      internal:
+        ipv4_address: 172.29.250.8
+      ingress:
     restart: unless-stopped
     depends_on: [app]
     volumes:

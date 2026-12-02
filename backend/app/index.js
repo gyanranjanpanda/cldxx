@@ -42,6 +42,24 @@ const allowedOrigins = new Set([
   "http://127.0.0.1:5174",
 ].filter(Boolean));
 
+// A local Sovereign install binds to 127.0.0.1, but browsers can open the same
+// service as localhost. Those are different origins even though they reach the
+// same loopback interface. Accept the matching alias on this deployment's port.
+if (process.env.SOVEREIGN_ONLY === "true") {
+  try {
+    const frontendOrigin = new URL(FRONTEND_URL);
+    const alias = frontendOrigin.hostname === "127.0.0.1"
+      ? "localhost"
+      : frontendOrigin.hostname === "localhost" ? "127.0.0.1" : null;
+    if (alias) {
+      frontendOrigin.hostname = alias;
+      allowedOrigins.add(frontendOrigin.origin);
+    }
+  } catch {
+    // The configured origin remains in the allowlist and fails closed otherwise.
+  }
+}
+
 const app = express();
 const port = Number(process.env.PORT) || 8000;
 
