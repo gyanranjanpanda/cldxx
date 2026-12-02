@@ -131,7 +131,7 @@ export async function exportPdf(html, jobId = "") {
   }
 }
 
-async function closeBrowser() {
+export async function closeBrowser() {
   if (browserInstance) {
     await browserInstance.close().catch(() => {});
     browserInstance = null;

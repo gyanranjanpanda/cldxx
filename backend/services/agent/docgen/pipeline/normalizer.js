@@ -18,7 +18,7 @@ import { bus }            from "../events/bus.js";
  * @param {string} jobId
  * @returns {{ doc: object, changes: string[] }}
  */
-export function normalize(doc, jobId = "") {
+export function normalize(doc, jobId = "", opts = {}) {
   const changes = [];
   let blocks = [...doc.blocks];
 
@@ -28,28 +28,28 @@ export function normalize(doc, jobId = "") {
     changes.push("Added schema version");
   }
 
-  // 2. Ensure cover is first
-  const coverIdx = blocks.findIndex((b) => b.type === "cover");
-  if (coverIdx === -1) {
-    blocks.unshift({
-      type: "cover",
-      title: doc.meta.title,
-      subtitle: doc.meta.subject || "",
-    });
-    changes.push("Injected missing cover block");
-  } else if (coverIdx !== 0) {
-    const [cover] = blocks.splice(coverIdx, 1);
-    blocks.unshift(cover);
-    changes.push("Moved cover block to first position");
-  }
+  if (!opts.compact) {
+    // Long-form documents get a dedicated cover and contents page.
+    const coverIdx = blocks.findIndex((b) => b.type === "cover");
+    if (coverIdx === -1) {
+      blocks.unshift({
+        type: "cover",
+        title: doc.meta.title,
+        subtitle: doc.meta.subject || "",
+      });
+      changes.push("Injected missing cover block");
+    } else if (coverIdx !== 0) {
+      const [cover] = blocks.splice(coverIdx, 1);
+      blocks.unshift(cover);
+      changes.push("Moved cover block to first position");
+    }
 
-  // 3. Ensure TOC after cover
-  const hasToc = blocks.some((b) => b.type === "toc");
-  if (!hasToc) {
-    // Insert TOC after cover
-    const insertAt = blocks[0]?.type === "cover" ? 1 : 0;
-    blocks.splice(insertAt, 0, { type: "toc" });
-    changes.push("Inserted auto-generated TOC");
+    const hasToc = blocks.some((b) => b.type === "toc");
+    if (!hasToc) {
+      const insertAt = blocks[0]?.type === "cover" ? 1 : 0;
+      blocks.splice(insertAt, 0, { type: "toc" });
+      changes.push("Inserted auto-generated TOC");
+    }
   }
 
   // 4. Assign IDs to headings

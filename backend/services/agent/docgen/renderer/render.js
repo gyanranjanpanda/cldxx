@@ -28,7 +28,7 @@ const SELF_PAGED = new Set(["cover", "toc", "metrics", "conclusion", "section_br
  * @param {import("../schemas/document.schema.js").Document} doc
  * @returns {string} Self-contained HTML
  */
-export function renderDocument(doc) {
+export function renderDocument(doc, opts = {}) {
   const theme = getTheme(doc.meta.theme);
   const ctx   = { allBlocks: doc.blocks, sections: doc.sections };
 
@@ -48,17 +48,44 @@ export function renderDocument(doc) {
 ${fontCss()}
 ${globalCss(theme)}
 ${collectCss(theme)}
+${opts.compact ? compactCss() : ""}
 ${needsPrism ? scopedPrismCss() : ""}
   </style>
 </head>
 <body data-needs-mermaid="${needsMermaid}" data-needs-prism="${needsPrism}"
       data-accent="${theme.accent}" data-ink="${theme.bodyText}" data-muted="${theme.mutedText}"
       data-surface="${theme.cardBg}">
-<div class="doc">
+<div class="doc${opts.compact ? " compact" : ""}${opts.tight ? " tight" : ""}">
 ${body}
 </div>
 </body>
 </html>`;
+}
+
+function compactCss() {
+  return `
+.compact .content-page { padding: 38px 48px 56px; }
+.compact .page-footer { left: 48px; right: 48px; bottom: 19px; }
+.compact .section-header { gap: 10px; margin: 3px 0 10px; }
+.compact .section-header h1 { font-size: 19px; line-height: 1.2; }
+.compact .section-accent { width: 4px; height: 24px; }
+.compact .section-mid-page { margin-top: 16px !important; padding-top: 13px; }
+.compact .paragraph-block p { font-size: 13px; line-height: 1.5; margin-bottom: 7px; max-width: none; }
+.compact .block-title { font-size: 13px; margin-bottom: 6px; }
+.compact .bullet-list { gap: 4px; margin-bottom: 7px; }
+.compact .bullet-card { gap: 9px; padding: 5px 9px; }
+.compact .bullet-dot { width: 6px; height: 6px; margin-top: 6px; }
+.compact .bullet-text { font-size: 12.5px; line-height: 1.4; }
+.compact .two-col-block { margin-bottom: 8px; }
+.compact .tc-grid { gap: 15px; }
+.compact .tc-col h4 { font-size: 12.5px; margin-bottom: 5px; padding-bottom: 4px; }
+.compact .tc-col p, .compact .tc-col li { font-size: 12px; line-height: 1.4; }
+.compact .tc-col ul { gap: 4px; }
+.compact.tight .content-page { padding: 30px 42px 49px; }
+.compact.tight .section-mid-page { margin-top: 10px !important; padding-top: 8px; }
+.compact.tight .bullet-list { gap: 2px; margin-bottom: 4px; }
+.compact.tight .bullet-card { padding: 4px 7px; }
+`;
 }
 
 // ─── Section rendering ────────────────────────────────────────────────────────

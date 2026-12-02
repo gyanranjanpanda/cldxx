@@ -102,7 +102,7 @@ export function compose(doc, outline = [], opts = {}) {
   // Only for PDF, and only when the document is long enough to need the pause.
   // Slides get their rhythm from the deck structure instead.
   const withBreaks = [];
-  if (format === "pdf" && sections.length >= 6) {
+  if (format === "pdf" && !opts.compact && sections.length >= 6) {
     const every = Math.ceil(sections.length / 3);
     let part = 0;
     sections.forEach((section, i) => {

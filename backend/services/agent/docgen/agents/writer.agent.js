@@ -76,6 +76,17 @@ RULES:
 - Return JSON starting with { — no fences.`;
 }
 
+function sectionBudget(layoutId, format, request = {}) {
+  const normal = wordBudget(layoutId, format);
+  if (format !== "pdf" || !request.compact) return normal;
+  return Math.min(normal, request.maxPages === 1 ? 50 : request.maxPages === 2 ? 85 : 110);
+}
+
+function isResumeFormatArticle(blocks) {
+  const text = JSON.stringify(blocks).toLowerCase();
+  return /one[- ]page\s+(?:vs\.?|versus)\s+two[- ]page|(?:resume|cv)\s+(?:format|formats|writing tips)|how to (?:write|create) (?:a |your )?resume/.test(text);
+}
+
 // ─── Budget enforcement ───────────────────────────────────────────────────────
 
 const countWords = (s) => (String(s ?? "").trim().match(/\S+/g) ?? []).length;
@@ -150,7 +161,7 @@ function trimToBudget(blocks, budget) {
 export async function writeSection(spec, context, jobId = "") {
   const format = context.format ?? "pdf";
   const layout = getLayout(spec.layout);
-  const budget = wordBudget(layout.id, format);
+  const budget = sectionBudget(layout.id, format, context.request);
   const llm    = getModel(format === "pptx" ? "ppt" : "pdf", {
     sovereign: context.sovereign === true,
   });
@@ -192,6 +203,7 @@ function finishSection(spec, layout, budget, blocks, jobId) {
     blocks = [{ type: "heading", text: spec.name, level: 1 }, ...blocks];
   } else {
     blocks[0].level = 1;
+    blocks[0].text = spec.name;
   }
 
   const { blocks: fitted, trimmed } = trimToBudget(blocks, budget);
@@ -207,11 +219,17 @@ async function writeCloudPdfSections(sections, context, jobId) {
   const specs = sections.map((section) => {
     const layout = getLayout(section.layout);
     return { id: section.id, name: section.name, description: section.description,
-      maxWords: wordBudget(layout.id, "pdf"), blockTypes: layout.blocks };
+      maxWords: sectionBudget(layout.id, "pdf", context.request), blockTypes: layout.blocks };
   });
   const blockTypes = new Set(specs.flatMap((section) => section.blockTypes));
   const blockExamples = [...blockTypes].map((type) => BLOCK_SPECS[type]).filter(Boolean).join("\n");
-  const system = `Write all the planned sections of a PDF. Return a single JSON object with the shape
+  const compactGuidance = context.request?.compact
+    ? `This is a short document with a strict maximum of ${context.request.maxPages} page(s). Write the document itself; do not discuss document formats, compare options, or add an introduction or conclusion. Keep each section concise.\n`
+    : "";
+  const resumeGuidance = context.request?.kind === "resume"
+    ? `Write an actual student resume that a candidate can fill in. Use explicit bracketed placeholders such as [Your Name], [Email], [College], [Degree], [Project], [Date] where the user did not supply facts. Do not invent a person's identity, qualifications, employers, dates, achievements, or numbers. Do not give resume-writing advice.\n`
+    : "";
+  const system = `${compactGuidance}${resumeGuidance}Write all the planned sections of a PDF. Return a single JSON object with the shape
 {"sections":[{"id":"the given ID","blocks":[...]}]}. Include each requested section exactly once and use only its allowed block types.
 Stay within each section's word budget. Use concrete examples and plain prose. Do not invent data; label illustrative numbers as examples.
 Block formats:
@@ -220,7 +238,9 @@ ${blockExamples}`;
   let missing = specs;
   for (let attempt = 0; attempt < 2 && missing.length; attempt++) {
     const response = await invokePdfModel({ ...context.modelState, sovereign: false }, [
-      { role: "system", content: system },
+      { role: "system", content: attempt && context.request?.kind === "resume"
+        ? `${system}\nThe previous response was incomplete or discussed resume formats. Replace it with resume entries and fill-in placeholders.`
+        : system },
       { role: "user", content: JSON.stringify({ topic: context.topic, tone: context.style, sections: missing }) },
     ]);
     const parsed = extractJson(response.text ?? response.content ?? "");
@@ -232,8 +252,9 @@ ${blockExamples}`;
       // Keep the raw blocks until the document validator escapes text. Validate
       // here before word counting or layout code reads generated fields.
       const valid = section.blocks.filter((block) =>
-        Block.safeParse(block).success && Object.hasOwn(BLOCK_SPECS, block.type)
+        Block.safeParse(block).success && spec.blockTypes.includes(block.type)
       );
+      if (context.request?.kind === "resume" && isResumeFormatArticle(valid)) continue;
       if (valid.some((block) => block.type !== "heading")) blocksById.set(spec.id, valid);
     }
     missing = missing.filter((section) => !blocksById.has(section.id));
@@ -244,7 +265,7 @@ ${blockExamples}`;
 
   return sections.flatMap((section) => {
     const layout = getLayout(section.layout);
-    return finishSection(section, layout, wordBudget(layout.id, "pdf"), blocksById.get(section.id), jobId);
+    return finishSection(section, layout, sectionBudget(layout.id, "pdf", context.request), blocksById.get(section.id), jobId);
   });
 }
 

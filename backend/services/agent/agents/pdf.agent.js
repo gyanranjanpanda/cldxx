@@ -40,7 +40,7 @@ export const pdfAgent = async (state) => {
 # ✅ PDF Generated Successfully
 
 📄 **${meta.title}**
-📊 ~${meta.pages} pages
+📊 ${meta.pages} ${Number(meta.pages) === 1 ? "page" : "pages"}
 
 📥 [Download PDF](${downloadUrl})
 
@@ -53,7 +53,7 @@ export const pdfAgent = async (state) => {
     };
   } catch (error) {
     const status = error?.status ?? error?.response?.status;
-    const code = ["PDF_PLANNER_OUTPUT", "PDF_WRITER_OUTPUT"].find((value) => value === error?.code);
+    const code = ["PDF_PLANNER_OUTPUT", "PDF_WRITER_OUTPUT", "PDF_PAGE_LIMIT"].find((value) => value === error?.code);
     const frames = String(error?.stack || "").split("\n").slice(1, 6)
       .flatMap((line) => line.match(/docgen\/[\w/.-]+:\d+:\d+/) ?? []);
     console.error("[pdfAgent] Generation failed", {
@@ -115,6 +115,14 @@ export const pdfAgent = async (state) => {
       return {
         ...state,
         response: "❌ **PDF service temporarily unavailable**\n\nThe AI provider is at capacity. Try again shortly.",
+        isError: true,
+      };
+    }
+
+    if (code === "PDF_PAGE_LIMIT") {
+      return {
+        ...state,
+        response: "❌ **PDF did not fit the requested page limit**\n\nPlease shorten the requested content or allow more pages. No PDF was uploaded.",
         isError: true,
       };
     }

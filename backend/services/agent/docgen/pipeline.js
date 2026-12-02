@@ -20,6 +20,7 @@ import { renderDocument }   from "./renderer/render.js";
 import { exportDocument, HTML_FREE_FORMATS } from "./exporters/index.js";
 import { SCHEMA_VERSION }   from "./schemas/document.schema.js";
 import { bus }              from "./events/bus.js";
+import { documentRequest }  from "./request.js";
 
 /** Normalize the caller's format string to what the exporters register. */
 const FORMAT_ALIASES = { ppt: "pptx", pptx: "pptx", pdf: "pdf", markdown: "markdown", md: "markdown" };
@@ -43,16 +44,17 @@ export async function generateDocument(opts) {
   } = opts;
 
   const format = FORMAT_ALIASES[opts.format ?? "pdf"] ?? "pdf";
+  const request = documentRequest(topic, format);
   // Planning and word budgets differ between a page and a slide.
   const medium = format === "pptx" ? "pptx" : "pdf";
 
   // ── 1. Plan (layout-first) ──────────────────────────────────────────────
-  const outline = await plan(topic, { jobId, format: medium, style, sovereign, modelState });
+  const outline = await plan(topic, { jobId, format: medium, style, sovereign, modelState, request });
 
   // ── 2. Write into those layouts ─────────────────────────────────────────
   const blocks = await writeAllSections(
     outline.sections,
-    { topic, style, format: medium, sovereign, modelState },
+    { topic, style, format: medium, sovereign, modelState, request },
     jobId,
   );
 
@@ -66,10 +68,12 @@ export async function generateDocument(opts) {
       subject: outline.subtitle,
     },
     blocks: [
-      { type: "cover", title: outline.title, subtitle: outline.subtitle },
-      { type: "toc" },
+      ...(request.compact ? [] : [
+        { type: "cover", title: outline.title, subtitle: outline.subtitle },
+        { type: "toc" },
+      ]),
       ...blocks,
-      ...(blocks.some((b) => b.type === "conclusion") ? [] : [{
+      ...(request.compact || blocks.some((b) => b.type === "conclusion") ? [] : [{
         type: "conclusion",
         title: "Conclusion",
         points: ["Refer to the sections above for detailed analysis."],
@@ -89,7 +93,7 @@ export async function generateDocument(opts) {
     const { Block } = await import("./schemas/document.schema.js");
     const safeBlocks = rawDoc.blocks.filter((b) => Block.safeParse(b).success);
 
-    if (safeBlocks.length < 3) {
+    if (safeBlocks.length < (request.compact ? 2 : 3)) {
       throw new Error(`Document validation failed with too few valid blocks: ${validation.error}`);
     }
 
@@ -100,25 +104,35 @@ export async function generateDocument(opts) {
   }
 
   // ── 5. Normalize ────────────────────────────────────────────────────────
-  doc = normalize(doc, jobId).doc;
+  doc = normalize(doc, jobId, { compact: request.compact }).doc;
 
   // ── 6. Intelligence ─────────────────────────────────────────────────────
   const enhanced = enhance(doc, jobId);
   doc = enhanced.doc;
 
   // ── 7. Compose into laid-out sections ───────────────────────────────────
-  doc = compose(doc, outline.sections, { jobId, format: medium }).doc;
+  doc = compose(doc, outline.sections, { jobId, format: medium, compact: request.compact }).doc;
 
   // ── 8. Render (HTML formats only) ───────────────────────────────────────
   let html;
   if (!HTML_FREE_FORMATS.has(format)) {
     bus.emit("render.started", { jobId });
-    html = renderDocument(doc);
+    html = renderDocument(doc, { compact: request.compact });
     bus.emit("render.finished", { jobId, htmlSize: html.length });
   }
 
   // ── 9. Export ───────────────────────────────────────────────────────────
-  const buffer = await exportDocument({ type: format, html, document: doc, jobId });
+  let buffer = await exportDocument({ type: format, html, document: doc, jobId });
+  if (format === "pdf" && request.compact && buffer.pageCount > request.maxPages) {
+    html = renderDocument(doc, { compact: true, tight: true });
+    buffer = await exportDocument({ type: format, html, document: doc, jobId });
+  }
+  if (format === "pdf" && request.maxPages && buffer.pageCount > request.maxPages) {
+    throw Object.assign(
+      new Error(`The generated PDF is ${buffer.pageCount} pages; the requested maximum is ${request.maxPages}.`),
+      { code: "PDF_PAGE_LIMIT" },
+    );
+  }
 
   return {
     buffer,
